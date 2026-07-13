@@ -9,6 +9,7 @@ import { Types } from "mongoose";
 import {
   DEFAULT_THERAPEUTIC_RESPONSE,
   createDefaultMessageAnalysis,
+  getGeminiErrorStatus,
   generateGeminiText,
   isGeminiApiError,
   parseGeminiJson,
@@ -199,10 +200,15 @@ export const sendMessage = async (req: Request, res: Response) => {
     logger.error("Error in sendMessage:", error);
 
     if (isGeminiApiError(error)) {
-      return res.status(500).json(toGeminiErrorPayload(error));
+      const statusCode = getGeminiErrorStatus(error);
+
+      return res
+        .status(statusCode && statusCode < 500 ? 503 : statusCode || 503)
+        .json(toGeminiErrorPayload(error));
     }
 
     res.status(500).json({
+      success: false,
       message: "Error processing message",
       error: error instanceof Error ? error.message : "Unknown error",
     });

@@ -162,15 +162,8 @@ export const processChatMessage = inngest.createFunction(
       });
       // Return a default response instead of throwing
       return {
-        response:
-          "I'm here to support you. Could you tell me more about what's on your mind?",
-        analysis: {
-          emotionalState: "neutral",
-          themes: [],
-          riskLevel: 0,
-          recommendedApproach: "supportive",
-          progressIndicators: [],
-        },
+        response: DEFAULT_THERAPEUTIC_RESPONSE,
+        analysis: createDefaultMessageAnalysis(),
         updatedMemory: event.data.memory,
       };
     }

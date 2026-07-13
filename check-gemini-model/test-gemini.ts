@@ -1,21 +1,14 @@
-import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import { generateGeminiText } from "../src/utils/gemini";
 
 dotenv.config();
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY!,
-});
-
 async function test() {
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: "Say hello in one sentence",
-    });
+    const response = await generateGeminiText("Say hello in one sentence");
 
     console.log("SUCCESS:");
-    console.log(response.text);
+    console.log(response);
   } catch (error) {
     console.error("ERROR:");
     console.error(error);
