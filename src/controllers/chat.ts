@@ -1,21 +1,19 @@
 import { Request, Response } from "express";
 import { ChatSession, IChatSession } from "../models/ChatSession";
-// import { GoogleGenerativeAI } from "@google/generative-ai";
-import { GoogleGenAI } from "@google/genai";
 import { v4 as uuidv4 } from "uuid";
 import { logger } from "../utils/logger";
 import { inngest } from "../inngest/client";
 import { User } from "../models/User";
 import { InngestSessionResponse, InngestEvent } from "../types/inngest";
 import { Types } from "mongoose";
-
-// Initialize Gemini API
-// const genAI = new GoogleGenerativeAI(
-//   process.env.GEMINI_API_KEY || " "
-// );
-const genAI = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY!,
-});
+import {
+  DEFAULT_THERAPEUTIC_RESPONSE,
+  createDefaultMessageAnalysis,
+  generateGeminiText,
+  isGeminiApiError,
+  parseGeminiJson,
+  toGeminiErrorPayload,
+} from "../utils/gemini";
 
 // Create a new chat session
 export const createChatSession = async (req: Request, res: Response) => {
@@ -113,9 +111,6 @@ export const sendMessage = async (req: Request, res: Response) => {
     // Send event to Inngest for logging and analytics
     await inngest.send(event);
 
-    // Process the message directly using Gemini
-    // const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-latest" });
-
     // Analyze the message
     const analysisPrompt = `Analyze this therapy message and provide insights. Return ONLY a valid JSON object with no markdown formatting or additional text.
     Message: ${message}
@@ -133,18 +128,13 @@ export const sendMessage = async (req: Request, res: Response) => {
       "progressIndicators": ["string"]
     }`;
 
-    // const analysisResult = await model.generateContent(analysisPrompt);
-    // const analysisText = analysisResult.response.text().trim();
-  const analysisResult = await genAI.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: analysisPrompt,
-  });
-
-  const analysisText = analysisResult.text?.trim() || "";
-    const cleanAnalysisText = analysisText
-      .replace(/```json\n|\n```/g, "")
-      .trim();
-    const analysis = JSON.parse(cleanAnalysisText);
+    const analysisText = await generateGeminiText(analysisPrompt, {
+      responseMimeType: "application/json",
+    });
+    const analysis = parseGeminiJson(
+      analysisText,
+      createDefaultMessageAnalysis()
+    );
 
     logger.info("Message analysis:", analysis);
 
@@ -164,14 +154,8 @@ export const sendMessage = async (req: Request, res: Response) => {
     4. Maintains professional boundaries
     5. Considers safety and well-being`;
 
-    // const responseResult = await model.generateContent(responsePrompt);
-    // const response = responseResult.response.text().trim();
-    const responseResult = await genAI.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: responsePrompt,
-    });
-
-    const response = responseResult.text?.trim() || "";
+    const response =
+      (await generateGeminiText(responsePrompt)) || DEFAULT_THERAPEUTIC_RESPONSE;
 
     logger.info("Generated response:", response);
 
@@ -213,6 +197,11 @@ export const sendMessage = async (req: Request, res: Response) => {
     });
   } catch (error) {
     logger.error("Error in sendMessage:", error);
+
+    if (isGeminiApiError(error)) {
+      return res.status(500).json(toGeminiErrorPayload(error));
+    }
+
     res.status(500).json({
       message: "Error processing message",
       error: error instanceof Error ? error.message : "Unknown error",

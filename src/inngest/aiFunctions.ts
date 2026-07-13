@@ -1,14 +1,25 @@
 import { inngest } from "./client";
-// import { GoogleGenerativeAI } from "@google/generative-ai";
-import { GoogleGenAI } from "@google/genai";
 import { logger } from "../utils/logger";
+import {
+  DEFAULT_THERAPEUTIC_RESPONSE,
+  createDefaultMessageAnalysis,
+  generateGeminiText,
+  getErrorMessage,
+  isGeminiApiError,
+  parseGeminiJson,
+  toGeminiErrorPayload,
+} from "../utils/gemini";
 
-// Initialize Gemini
-// const genAI = new GoogleGenerativeAI(
-//   process.env.GEMINI_API_KEY || ""
-// );
-const genAI = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY!,
+const createDefaultSessionAnalysis = () => ({
+  keyThemes: [],
+  emotionalState: "neutral",
+  areasOfConcern: [],
+  recommendations: [],
+  progressIndicators: [],
+});
+
+const createDefaultActivityRecommendations = () => ({
+  recommendations: [],
 });
 
 // Function to handle chat message processing
@@ -58,18 +69,16 @@ export const processChatMessage = inngest.createFunction(
             "progressIndicators": ["string"]
           }`;
 
-          const result = await genAI.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: prompt,
+          const text = await generateGeminiText(prompt, {
+            responseMimeType: "application/json",
           });
-
-          const text = result.text?.trim() || "";
 
           logger.info("Received analysis from Gemini:", { text });
 
-          // Clean the response text to ensure it's valid JSON
-          const cleanText = text.replace(/```json\n|\n```/g, "").trim();
-          const parsedAnalysis = JSON.parse(cleanText);
+          const parsedAnalysis = parseGeminiJson(
+            text,
+            createDefaultMessageAnalysis()
+          );
 
           logger.info("Successfully parsed analysis:", parsedAnalysis);
           return parsedAnalysis;
@@ -128,19 +137,15 @@ export const processChatMessage = inngest.createFunction(
           4. Maintains professional boundaries
           5. Considers safety and well-being`;
 
-          const result = await genAI.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: prompt,
-          });
-
-          const responseText = result.text?.trim() || "";
+          const responseText =
+            (await generateGeminiText(prompt)) || DEFAULT_THERAPEUTIC_RESPONSE;
 
           logger.info("Generated response:", { responseText });
           return responseText;
         } catch (error) {
           logger.error("Error generating response:", { error, message });
           // Return a default response instead of throwing
-          return "I'm here to support you. Could you tell me more about what's on your mind?";
+          return DEFAULT_THERAPEUTIC_RESPONSE;
         }
       });
 
@@ -197,14 +202,11 @@ export const analyzeTherapySession = inngest.createFunction(
 
         Format the response as a JSON object.`;
 
-        const result = await genAI.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: prompt,
+        const text = await generateGeminiText(prompt, {
+          responseMimeType: "application/json",
         });
 
-        const text = result.text || "{}";
-
-        return JSON.parse(text);
+        return parseGeminiJson(text, createDefaultSessionAnalysis());
       });
 
       // Store the analysis
@@ -231,6 +233,9 @@ export const analyzeTherapySession = inngest.createFunction(
       };
     } catch (error) {
       logger.error("Error in therapy session analysis:", error);
+      if (isGeminiApiError(error)) {
+        return toGeminiErrorPayload(error);
+      }
       throw error;
     }
   }
@@ -268,14 +273,11 @@ export const generateActivityRecommendations = inngest.createFunction(
 
           Format the response as a JSON object.`;
 
-          const result = await genAI.models.generateContent({
-            model: "gemini-2.5-flash",
-            contents: prompt,
+          const text = await generateGeminiText(prompt, {
+            responseMimeType: "application/json",
           });
 
-          const text = result.text || "{}";
-
-          return JSON.parse(text);
+          return parseGeminiJson(text, createDefaultActivityRecommendations());
         }
       );
 
@@ -291,7 +293,12 @@ export const generateActivityRecommendations = inngest.createFunction(
         recommendations,
       };
     } catch (error) {
-      logger.error("Error generating activity recommendations:", error);
+      logger.error("Error generating activity recommendations:", {
+        error: getErrorMessage(error),
+      });
+      if (isGeminiApiError(error)) {
+        return toGeminiErrorPayload(error);
+      }
       throw error;
     }
   }
