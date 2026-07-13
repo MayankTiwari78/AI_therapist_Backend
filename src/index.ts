@@ -3,8 +3,10 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import dotenv from "dotenv";
+
 // Load environment variables
 dotenv.config();
+
 import { serve } from "inngest/express";
 import { errorHandler } from "./middleware/errorHandler";
 import { logger } from "./utils/logger";
@@ -16,32 +18,60 @@ import { connectDB } from "./utils/db";
 import { inngest } from "./inngest/client";
 import { functions as inngestFunctions } from "./inngest/functions";
 
-
-
 // Create Express app
 const app = express();
 
+// ======================
 // Middleware
-app.use(helmet()); // Security headers
+// ======================
+
+app.use(helmet());
+
+// CORS Configuration
 app.use(
   cors({
-    origin: "http://localhost:3000",
+    origin: [
+      "http://localhost:3000",
+      "https://ai-therapist-indol.vercel.app",
+    ],
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
-); // Enable CORS
-app.use(express.json()); // Parse JSON bodies
-app.use(morgan("dev")); // HTTP request logger
+);
 
-// Set up Inngest endpoint
+app.use(express.json());
+app.use(morgan("dev"));
+
+// ======================
+// Inngest
+// ======================
+
 app.use(
   "/api/inngest",
-  serve({ client: inngest, functions: inngestFunctions })
+  serve({
+    client: inngest,
+    functions: inngestFunctions,
+  })
 );
-// OnaF6EGHhgYY9OPv
 
+// ======================
 // Routes
+// ======================
+
+app.get("/", (req, res) => {
+  res.json({
+    success: true,
+    message: "AI Therapist Backend Running",
+  });
+});
+
 app.get("/health", (req, res) => {
-  res.json({ status: "ok", message: "Server is running" });
+  res.json({
+    success: true,
+    status: "ok",
+    message: "Server is running",
+  });
 });
 
 app.use("/auth", authRouter);
@@ -49,17 +79,22 @@ app.use("/chat", chatRouter);
 app.use("/api/mood", moodRouter);
 app.use("/api/activity", activityRouter);
 
-// Error handling middleware
+// ======================
+// Error Handler
+// ======================
+
 app.use(errorHandler);
 
-// Start server
+// ======================
+// Start Server
+// ======================
+
 const startServer = async () => {
   try {
-    // Connect to MongoDB first
     await connectDB();
 
-    // Then start the server
     const PORT = process.env.PORT || 3001;
+
     app.listen(PORT, () => {
       logger.info(`Server is running on port ${PORT}`);
       logger.info(
