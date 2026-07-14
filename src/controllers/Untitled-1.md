@@ -1,0 +1,46 @@
+```
+└── 📁ai-therapist-agent-backend
+    └── 📁check-gemini-model
+        ├── list-models.ts
+        ├── test-gemini.ts
+    └── 📁src
+        └── 📁controllers
+            ├── activityController.ts
+            ├── authController.ts
+            ├── chat.ts
+            ├── moodController.ts
+        └── 📁inngest
+            ├── aiFunctions.ts
+            ├── client.ts
+            ├── functions.ts
+        └── 📁middleware
+            ├── auth.ts
+            ├── errorHandler.ts
+        └── 📁models
+            ├── Activity.ts
+            ├── chat.ts
+            ├── ChatSession.ts
+            ├── Mood.ts
+            ├── Session.ts
+            ├── User.ts
+        └── 📁routes
+            ├── activity.ts
+            ├── auth.ts
+            ├── chat.ts
+            ├── mood.ts
+        └── 📁types
+            ├── inngest.ts
+        └── 📁utils
+            ├── db.ts
+            ├── inngestEvents.ts
+            ├── logger.ts
+        ├── index.ts
+    ├── .DS_Store
+    ├── .env
+    ├── .gitignore
+    ├── combined.log
+    ├── error.log
+    ├── package-lock.json
+    ├── package.json
+    └── tsconfig.json
+```
