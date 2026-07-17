@@ -28,6 +28,7 @@ export const register = async (req: Request, res: Response) => {
         _id: user._id,
         name: user.name,
         email: user.email,
+        memoryEnabled: user.memoryEnabled,
       },
       message: "User registered successfully.",
     });
@@ -84,6 +85,7 @@ export const login = async (req: Request, res: Response) => {
         _id: user._id,
         name: user.name,
         email: user.email,
+        memoryEnabled: user.memoryEnabled,
       },
       token,
       message: "Login successful",

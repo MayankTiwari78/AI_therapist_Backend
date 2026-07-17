@@ -1,11 +1,8 @@
+import { env } from "./config/env";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import dotenv from "dotenv";
-
-// Load environment variables
-dotenv.config();
 
 import { serve } from "inngest/express";
 import { errorHandler } from "./middleware/errorHandler";
@@ -14,6 +11,7 @@ import authRouter from "./routes/auth";
 import chatRouter from "./routes/chat";
 import moodRouter from "./routes/mood";
 import activityRouter from "./routes/activity";
+import memoryRouter from "./routes/memory";
 import { connectDB } from "./utils/db";
 import { inngest } from "./inngest/client";
 import { functions as inngestFunctions } from "./inngest/functions";
@@ -78,6 +76,7 @@ app.use("/auth", authRouter);
 app.use("/chat", chatRouter);
 app.use("/api/mood", moodRouter);
 app.use("/api/activity", activityRouter);
+app.use("/api/memories", memoryRouter);
 
 // ======================
 // Error Handler
@@ -91,6 +90,15 @@ app.use(errorHandler);
 
 const startServer = async () => {
   try {
+    logger.info(`Environment: ${env.nodeEnv}`);
+    logger.info(
+      `Loaded env files: ${
+        env.loadedEnvFiles.length > 0
+          ? env.loadedEnvFiles.join(", ")
+          : "none (process environment only)"
+      }`
+    );
+
     await connectDB();
 
     const PORT = process.env.PORT || 3001;

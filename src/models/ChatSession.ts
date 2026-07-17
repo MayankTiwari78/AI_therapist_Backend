@@ -7,6 +7,15 @@ export interface IChatMessage {
   metadata?: {
     analysis?: any;
     currentGoal?: string | null;
+    goal?: string | null;
+    technique?: string | null;
+    responseStrategy?: {
+      intent?: string;
+      mode?: string;
+      confidence?: number;
+      signals?: any;
+    };
+    showTherapyMetadata?: boolean;
     progress?: {
       emotionalState?: string;
       riskLevel?: number;
@@ -30,6 +39,10 @@ const chatMessageSchema = new Schema<IChatMessage>({
   metadata: {
     analysis: Schema.Types.Mixed,
     currentGoal: String,
+    goal: String,
+    technique: String,
+    responseStrategy: Schema.Types.Mixed,
+    showTherapyMetadata: Boolean,
     progress: {
       emotionalState: String,
       riskLevel: Number,

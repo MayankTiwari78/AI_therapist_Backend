@@ -15,6 +15,20 @@ import {
   parseGeminiJson,
   toGeminiErrorPayload,
 } from "../utils/gemini";
+import {
+  extractMemoriesFromConversation,
+  formatConversationContextBlock,
+  formatMemoryContextBlock,
+  getRelevantMemoriesWithDebug,
+  getUserMemories,
+  saveOrUpdateMemories,
+} from "../services/memoryService";
+import { recordMemoryUsageFeedback } from "../services/memoryUsageService";
+import {
+  buildMemoryRecallResponse,
+  buildStrategicResponsePrompt,
+  classifyConversationIntent,
+} from "../services/responseStrategyService";
 
 // Create a new chat session
 export const createChatSession = async (req: Request, res: Response) => {
@@ -66,7 +80,16 @@ export const sendMessage = async (req: Request, res: Response) => {
     const { message } = req.body;
     const userId = new Types.ObjectId(req.user.id);
 
-    logger.info("Processing message:", { sessionId, message });
+    if (typeof message !== "string" || !message.trim()) {
+      return res.status(400).json({ message: "Message is required" });
+    }
+
+    const userMessage = message.trim().slice(0, 4000);
+
+    logger.info("Processing chat message", {
+      sessionId,
+      userId: userId.toString(),
+    });
 
     // Find session by sessionId
     const session = await ChatSession.findOne({ sessionId });
@@ -80,11 +103,35 @@ export const sendMessage = async (req: Request, res: Response) => {
       return res.status(403).json({ message: "Unauthorized" });
     }
 
+    const recentMessages = session.messages.map((message) => ({
+      role: message.role,
+      content: message.content,
+    }));
+    const memoryRetrieval = await getRelevantMemoriesWithDebug(userId, userMessage, 8, {
+      recentMessages,
+    });
+    const relevantMemories = memoryRetrieval.memories;
+    const memoryContext = formatMemoryContextBlock(relevantMemories);
+    const conversationContext = formatConversationContextBlock(recentMessages);
+    const responseStrategy = classifyConversationIntent({
+      message: userMessage,
+      recentMessages,
+      relevantMemories,
+      memoryEvidence: {
+        topScore: memoryRetrieval.debug.topScore,
+        selectedCount: memoryRetrieval.debug.selectedMemories.length,
+        reasons: memoryRetrieval.debug.selectedMemories.flatMap(
+          (memory) => memory.reasons
+        ),
+      },
+    });
+    const showTherapyMetadata = responseStrategy.mode === "therapist";
+
     // Create Inngest event for message processing
     const event: InngestEvent = {
       name: "therapy/session.message",
       data: {
-        message,
+        message: userMessage,
         history: session.messages,
         memory: {
           userProfile: {
@@ -107,14 +154,87 @@ export const sendMessage = async (req: Request, res: Response) => {
       },
     };
 
-    logger.info("Sending message to Inngest:", { event });
-
     // Send event to Inngest for logging and analytics
     await inngest.send(event);
 
+    if (responseStrategy.mode === "memory_assistant") {
+      const memoriesForRecall =
+        relevantMemories.length > 0
+          ? relevantMemories
+          : await getUserMemories(userId, false);
+      const response = buildMemoryRecallResponse({
+        message: userMessage,
+        memories: memoriesForRecall,
+        recentMessages,
+      });
+      const analysis = {
+        ...createDefaultMessageAnalysis(),
+        themes: [responseStrategy.intent],
+        recommendedApproach: "memory_assistant",
+      };
+
+      session.messages.push({
+        role: "user",
+        content: userMessage,
+        timestamp: new Date(),
+      });
+
+      session.messages.push({
+        role: "assistant",
+        content: response,
+        timestamp: new Date(),
+        metadata: {
+          analysis,
+          responseStrategy,
+          showTherapyMetadata: false,
+          progress: {
+            emotionalState: analysis.emotionalState,
+            riskLevel: analysis.riskLevel,
+          },
+        },
+      });
+
+      await session.save();
+      void recordMemoryUsageFeedback({
+        userId,
+        sessionId,
+        message: userMessage,
+        intent: responseStrategy.intent,
+        mode: responseStrategy.mode,
+        intentConfidence: responseStrategy.confidence,
+        selectedMemories: memoryRetrieval.debug.selectedMemories,
+        retrievalSummary: {
+          topScore: memoryRetrieval.debug.topScore,
+          elapsedMs: memoryRetrieval.debug.elapsedMs,
+          signals: memoryRetrieval.debug.signals,
+          strategySignals: responseStrategy.signals,
+        },
+      });
+      logger.info("Generated memory recall response", {
+        sessionId,
+        intent: responseStrategy.intent,
+      });
+
+      return res.json({
+        response,
+        message: response,
+        analysis,
+        metadata: {
+          responseStrategy,
+          showTherapyMetadata: false,
+          progress: {
+            emotionalState: analysis.emotionalState,
+            riskLevel: analysis.riskLevel,
+          },
+        },
+      });
+    }
+
     // Analyze the message
     const analysisPrompt = `Analyze this therapy message and provide insights. Return ONLY a valid JSON object with no markdown formatting or additional text.
-    Message: ${message}
+    Message: ${userMessage}
+    ${memoryContext ? `Relevant long-term context:\n${memoryContext}` : ""}
+    ${conversationContext ? `${conversationContext}` : ""}
     Context: ${JSON.stringify({
       memory: event.data.memory,
       goals: event.data.goals,
@@ -137,33 +257,28 @@ export const sendMessage = async (req: Request, res: Response) => {
       createDefaultMessageAnalysis()
     );
 
-    logger.info("Message analysis:", analysis);
+    logger.info("Message analysis completed", { sessionId });
 
-    // Generate therapeutic response
-    const responsePrompt = `${event.data.systemPrompt}
-    
-    Based on the following context, generate a therapeutic response:
-    Message: ${message}
-    Analysis: ${JSON.stringify(analysis)}
-    Memory: ${JSON.stringify(event.data.memory)}
-    Goals: ${JSON.stringify(event.data.goals)}
-    
-    Provide a response that:
-    1. Addresses the immediate emotional needs
-    2. Uses appropriate therapeutic techniques
-    3. Shows empathy and understanding
-    4. Maintains professional boundaries
-    5. Considers safety and well-being`;
+    // Generate response using the detected conversation strategy
+    const responsePrompt = buildStrategicResponsePrompt({
+      systemPrompt: event.data.systemPrompt || "",
+      message: userMessage,
+      intent: responseStrategy.intent,
+      analysis,
+      memoryContext,
+      conversationContext,
+      goals: event.data.goals,
+    });
 
     const response =
       (await generateGeminiText(responsePrompt)) || DEFAULT_THERAPEUTIC_RESPONSE;
 
-    logger.info("Generated response:", response);
+    logger.info("Generated chat response", { sessionId });
 
     // Add message to session history
     session.messages.push({
       role: "user",
-      content: message,
+      content: userMessage,
       timestamp: new Date(),
     });
 
@@ -173,6 +288,8 @@ export const sendMessage = async (req: Request, res: Response) => {
       timestamp: new Date(),
       metadata: {
         analysis,
+        responseStrategy,
+        showTherapyMetadata,
         progress: {
           emotionalState: analysis.emotionalState,
           riskLevel: analysis.riskLevel,
@@ -182,7 +299,46 @@ export const sendMessage = async (req: Request, res: Response) => {
 
     // Save the updated session
     await session.save();
+    void recordMemoryUsageFeedback({
+      userId,
+      sessionId,
+      message: userMessage,
+      intent: responseStrategy.intent,
+      mode: responseStrategy.mode,
+      intentConfidence: responseStrategy.confidence,
+      selectedMemories: memoryRetrieval.debug.selectedMemories,
+      retrievalSummary: {
+        topScore: memoryRetrieval.debug.topScore,
+        elapsedMs: memoryRetrieval.debug.elapsedMs,
+        signals: memoryRetrieval.debug.signals,
+        strategySignals: responseStrategy.signals,
+      },
+    });
     logger.info("Session updated successfully:", { sessionId });
+
+    setImmediate(() => {
+      void extractMemoriesFromConversation({
+        userId,
+        userMessage,
+        assistantMessage: response,
+        sourceSessionId: session.sessionId,
+      })
+        .then((memories) =>
+          saveOrUpdateMemories({
+            userId,
+            memories,
+            sourceSessionId: session.sessionId,
+          })
+        )
+        .catch((memoryError) => {
+          logger.warn("Memory save failed after chat response", {
+            error:
+              memoryError instanceof Error
+                ? memoryError.message
+                : "Unknown error",
+          });
+        });
+    });
 
     // Return the response
     res.json({
@@ -190,6 +346,8 @@ export const sendMessage = async (req: Request, res: Response) => {
       message: response,
       analysis,
       metadata: {
+        responseStrategy,
+        showTherapyMetadata,
         progress: {
           emotionalState: analysis.emotionalState,
           riskLevel: analysis.riskLevel,
@@ -210,7 +368,6 @@ export const sendMessage = async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       message: "Error processing message",
-      error: error instanceof Error ? error.message : "Unknown error",
     });
   }
 };

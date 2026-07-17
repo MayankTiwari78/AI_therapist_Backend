@@ -55,6 +55,8 @@ combined.log
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+!.env.development.example
 hardhat.config.js
 # vercel
 .vercel
